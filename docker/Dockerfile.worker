@@ -1,0 +1,19 @@
+FROM python:3.11-slim
+
+WORKDIR /app
+
+# Install dependencies
+COPY requirements.txt .
+RUN pip install --upgrade pip && \
+    pip cache purge && \
+    pip install --no-cache-dir -r requirements.txt
+
+# Copy source code
+COPY src/worker.py .
+COPY config/ ./config/
+
+# Expose port
+EXPOSE 5000
+
+# Run the worker
+CMD ["python", "worker.py"]

@@ -1,0 +1,224 @@
+services:
+  # Zookeeper for Kafka coordination
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.5.0
+    container_name: zookeeper
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    ports:
+      - "2181:2181"
+    networks:
+      - load-balancer-network
+    healthcheck:
+      test: ["CMD", "nc", "-z", "localhost", "2181"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Apache Kafka Message Broker
+  kafka:
+    image: confluentinc/cp-kafka:7.5.0
+    container_name: kafka
+    depends_on:
+      zookeeper:
+        condition: service_healthy
+    ports:
+      - "9093:9092"
+      - "29092:29092"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092,PLAINTEXT_HOST://localhost:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+    networks:
+      - load-balancer-network
+    healthcheck:
+      test: ["CMD", "kafka-broker-api-versions", "--bootstrap-server", "localhost:9092"]
+      interval: 10s
+      timeout: 10s
+      retries: 5
+
+  # Redis for metrics storage
+  redis:
+    image: redis:7-alpine
+    container_name: redis
+    ports:
+      - "6379:6379"
+    networks:
+      - load-balancer-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  # Worker Node 1 - Low capacity
+  worker-1:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.worker
+    container_name: worker-1
+    environment:
+      WORKER_ID: worker-1
+      WORKER_PORT: 5000
+      PROCESSING_MIN_TIME: 0.1
+      PROCESSING_MAX_TIME: 0.5
+    ports:
+      - "5001:5000"
+    networks:
+      - load-balancer-network
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 256M
+        reservations:
+          cpus: '0.25'
+          memory: 128M
+    depends_on:
+      - redis
+
+  # Worker Node 2 - Medium capacity
+  worker-2:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.worker
+    container_name: worker-2
+    environment:
+      WORKER_ID: worker-2
+      WORKER_PORT: 5000
+      PROCESSING_MIN_TIME: 0.05
+      PROCESSING_MAX_TIME: 0.3
+    ports:
+      - "5002:5000"
+    networks:
+      - load-balancer-network
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 512M
+        reservations:
+          cpus: '0.5'
+          memory: 256M
+    depends_on:
+      - redis
+
+  # Worker Node 3 - Low capacity
+  worker-3:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.worker
+    container_name: worker-3
+    environment:
+      WORKER_ID: worker-3
+      WORKER_PORT: 5000
+      PROCESSING_MIN_TIME: 0.1
+      PROCESSING_MAX_TIME: 0.5
+    ports:
+      - "5003:5000"
+    networks:
+      - load-balancer-network
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 256M
+        reservations:
+          cpus: '0.25'
+          memory: 128M
+    depends_on:
+      - redis
+
+  # Worker Node 4 - High capacity
+  worker-4:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.worker
+    container_name: worker-4
+    environment:
+      WORKER_ID: worker-4
+      WORKER_PORT: 5000
+      PROCESSING_MIN_TIME: 0.02
+      PROCESSING_MAX_TIME: 0.2
+    ports:
+      - "5004:5000"
+    networks:
+      - load-balancer-network
+    deploy:
+      resources:
+        limits:
+          cpus: '1.5'
+          memory: 768M
+        reservations:
+          cpus: '0.75'
+          memory: 384M
+    depends_on:
+      - redis
+
+  # Load Balancer Service
+  load-balancer:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.loadbalancer
+    container_name: load-balancer
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      REDIS_HOST: redis
+      ALGORITHM: round_robin
+    ports:
+      - "8000:8000"
+    networks:
+      - load-balancer-network
+    depends_on:
+      kafka:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      worker-1:
+        condition: service_started
+      worker-2:
+        condition: service_started
+      worker-3:
+        condition: service_started
+      worker-4:
+        condition: service_started
+
+  # IoT Data Generator
+  generator:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.generator
+    container_name: generator
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      TRAFFIC_PATTERN: mixed
+    networks:
+      - load-balancer-network
+    depends_on:
+      kafka:
+        condition: service_healthy
+
+  # Streamlit Dashboard
+  dashboard:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.dashboard
+    container_name: dashboard
+    environment:
+      REDIS_HOST: redis
+    ports:
+      - "8501:8501"
+    networks:
+      - load-balancer-network
+    depends_on:
+      redis:
+        condition: service_healthy
+
+networks:
+  load-balancer-network:
+    driver: bridge

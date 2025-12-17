@@ -1,0 +1,19 @@
+FROM python:3.11-slim
+
+WORKDIR /app
+
+# Install dependencies
+COPY requirements.txt .
+RUN pip install --upgrade pip && \
+    pip cache purge && \
+    pip install --no-cache-dir -r requirements.txt
+
+# Copy source code
+COPY src/load_balancer.py .
+COPY config/ ./config/
+
+# Expose port for API
+EXPOSE 8000
+
+# Run the load balancer
+CMD ["python", "load_balancer.py"]
