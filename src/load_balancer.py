@@ -6,7 +6,8 @@ Algorithms Implemented:
 1. Round Robin - Simple cyclic distribution
 2. Weighted Round Robin - Distribution based on server weights/capacity
 3. Least Connections - Routes to server with fewest active connections
-4. Random - Random server selection
+4. Least Response Time - Routes to server with lowest average response time
+5. Random - Random server selection
 """
 
 import os
@@ -138,6 +139,7 @@ class LoadBalancer:
             'round_robin': self._round_robin,
             'weighted_round_robin': self._weighted_round_robin,
             'least_connections': self._least_connections,
+            'least_response_time': self._least_response_time,
             'random': self._random,
         }
     
@@ -259,6 +261,28 @@ class LoadBalancer:
         # Find worker with minimum connections
         with self.lock:
             min_worker = min(healthy_workers, key=lambda w: w.active_connections)
+        
+        return min_worker
+    
+    def _least_response_time(self) -> Optional[WorkerNode]:
+        """
+        Least Response Time Algorithm:
+        Routes to the worker with the lowest average response time.
+        Optimizes for latency by preferring faster servers.
+        New workers (with no requests yet) get priority to gather initial metrics.
+        """
+        healthy_workers = [w for w in self.workers if w.healthy]
+        if not healthy_workers:
+            return None
+        
+        with self.lock:
+            # Prioritize workers with no requests yet (to gather metrics)
+            new_workers = [w for w in healthy_workers if w.total_requests == 0]
+            if new_workers:
+                return random.choice(new_workers)
+            
+            # Find worker with minimum average response time
+            min_worker = min(healthy_workers, key=lambda w: w.avg_response_time)
         
         return min_worker
     

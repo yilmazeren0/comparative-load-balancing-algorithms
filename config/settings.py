@@ -34,7 +34,7 @@ ALGORITHMS = [
 # Generator Configuration
 GENERATOR_CONFIG = {
     "normal_rate": 10,      # requests per second during normal load
-    "burst_rate": 100,      # requests per second during burst
+    "burst_rate": 1000,      # requests per second during burst
     "idle_rate": 1,         # requests per second during idle
     "burst_duration": 10,   # seconds
     "idle_duration": 5,     # seconds

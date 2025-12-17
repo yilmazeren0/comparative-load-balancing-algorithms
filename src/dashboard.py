@@ -149,7 +149,7 @@ def get_generator_metrics(redis_client) -> dict:
 
 def get_algorithm_comparison(redis_client) -> dict:
     """Fetch metrics for all algorithms for comparison."""
-    algorithms = ['round_robin', 'weighted_round_robin', 'least_connections', 'random']
+    algorithms = ['round_robin', 'weighted_round_robin', 'least_connections', 'least_response_time', 'random']
     comparison = {}
     
     try:
@@ -196,11 +196,12 @@ def render_sidebar(redis_client):
     
     # Algorithm selection
     st.sidebar.subheader("Algorithm Selection")
-    algorithms = ['round_robin', 'weighted_round_robin', 'least_connections', 'random']
+    algorithms = ['round_robin', 'weighted_round_robin', 'least_connections', 'least_response_time', 'random']
     algo_names = {
         'round_robin': 'Round Robin',
         'weighted_round_robin': 'Weighted Round Robin',
         'least_connections': 'Least Connections',
+        'least_response_time': 'Least Response Time',
         'random': 'Random'
     }
     
