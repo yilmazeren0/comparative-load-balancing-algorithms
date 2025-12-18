@@ -55,3 +55,48 @@ DASHBOARD_CONFIG = {
     "chart_history": 100,       # number of data points to show
     "port": 8501,
 }
+
+# Worker Scenarios
+# Define different scenarios for testing load balancing algorithms
+WORKER_SCENARIOS = {
+    "equal_weights": {
+        "name": "Equal Weights",
+        "description": "All workers have equal weight (1) - tests fair distribution",
+        "workers": {
+            "worker-1": {"weight": 1, "delay": 0},
+            "worker-2": {"weight": 1, "delay": 0},
+            "worker-3": {"weight": 1, "delay": 0},
+            "worker-4": {"weight": 1, "delay": 0},
+        }
+    },
+    "one_slow_worker": {
+        "name": "One Slow Worker",
+        "description": "Worker-3 has 500ms extra delay - tests adaptive algorithms",
+        "workers": {
+            "worker-1": {"weight": 1, "delay": 0},
+            "worker-2": {"weight": 1, "delay": 0},
+            "worker-3": {"weight": 1, "delay": 0.5},
+            "worker-4": {"weight": 1, "delay": 0},
+        }
+    },
+    "heterogeneous": {
+        "name": "Heterogeneous (Default)",
+        "description": "Different weights based on capacity - realistic cloud scenario",
+        "workers": {
+            "worker-1": {"weight": 1, "delay": 0},
+            "worker-2": {"weight": 2, "delay": 0},
+            "worker-3": {"weight": 1, "delay": 0},
+            "worker-4": {"weight": 3, "delay": 0},
+        }
+    },
+    "two_slow_workers": {
+        "name": "Two Slow Workers",
+        "description": "Worker-1 and Worker-3 have delays - stress test",
+        "workers": {
+            "worker-1": {"weight": 1, "delay": 0.3},
+            "worker-2": {"weight": 2, "delay": 0},
+            "worker-3": {"weight": 1, "delay": 0.5},
+            "worker-4": {"weight": 3, "delay": 0},
+        }
+    },
+}

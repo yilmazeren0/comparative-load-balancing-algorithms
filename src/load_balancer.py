@@ -73,10 +73,6 @@ class WorkerNode:
     @property
     def avg_response_time(self) -> float:
         return self.total_response_time / self.total_requests if self.total_requests > 0 else 0.0
-    
-    @property
-    def error_rate(self) -> float:
-        return self.total_errors / self.total_requests if self.total_requests > 0 else 0.0
 
 
 @dataclass
@@ -98,10 +94,6 @@ class LoadBalancerMetrics:
     def throughput(self) -> float:
         elapsed = (datetime.utcnow() - self.start_time).total_seconds()
         return self.successful_requests / elapsed if elapsed > 0 else 0.0
-    
-    @property
-    def error_rate(self) -> float:
-        return self.failed_requests / self.total_requests if self.total_requests > 0 else 0.0
 
 
 class LoadBalancer:
@@ -266,23 +258,36 @@ class LoadBalancer:
     
     def _least_response_time(self) -> Optional[WorkerNode]:
         """
-        Least Response Time Algorithm:
-        Routes to the worker with the lowest average response time.
-        Optimizes for latency by preferring faster servers.
-        New workers (with no requests yet) get priority to gather initial metrics.
+        Least Response Time Algorithm (Hybrid):
+        Routes to the worker with the lowest weighted score combining:
+        - Average response time
+        - Active connection count
+        
+        Score formula: avg_response_time × (1 + active_connections × 0.5)
+        
+        This prevents the "Herd Effect" where all traffic goes to the 
+        historically fastest server, overloading it during burst traffic.
         """
+        
         healthy_workers = [w for w in self.workers if w.healthy]
         if not healthy_workers:
             return None
         
+        # Get current connection counts from workers
+        self._update_connection_counts()
+        
         with self.lock:
-            # Prioritize workers with no requests yet (to gather metrics)
-            new_workers = [w for w in healthy_workers if w.total_requests == 0]
-            if new_workers:
-                return random.choice(new_workers)
+            # Hybrid score: penalize workers with high active connections
+            # score = avg_response_time × (1 + active_connections × 0.5)
+            # New workers (avg_response_time=0) get a small base time (0.001) 
+            # which naturally gives them priority
+            def hybrid_score(w: WorkerNode) -> float:
+                base_time = w.avg_response_time if w.avg_response_time > 0 else 0.001
+                # Strong penalty for active connections to ensure distribution
+                load_penalty = 1 + (w.active_connections * 3.0)
+                return base_time * load_penalty
             
-            # Find worker with minimum average response time
-            min_worker = min(healthy_workers, key=lambda w: w.avg_response_time)
+            min_worker = min(healthy_workers, key=hybrid_score)
         
         return min_worker
     
@@ -394,7 +399,7 @@ class LoadBalancer:
             
         finally:
             with self.lock:
-                worker.active_connections -= 1
+                worker.active_connections = max(0, worker.active_connections - 1)
     
     def _store_request_metric(self, worker_id: str, response_time: float, 
                                success: bool, error: str = None):
@@ -485,7 +490,6 @@ class LoadBalancer:
                 'failed_requests': self.metrics.failed_requests,
                 'avg_response_time': self.metrics.avg_response_time,
                 'throughput': self.metrics.throughput,
-                'error_rate': self.metrics.error_rate,
                 'timestamp': datetime.utcnow().isoformat()
             }
             
@@ -502,7 +506,6 @@ class LoadBalancer:
                     'total_requests': worker.total_requests,
                     'total_errors': worker.total_errors,
                     'avg_response_time': worker.avg_response_time,
-                    'error_rate': worker.error_rate,
                     'weight': worker.weight
                 }
                 self.redis_client.hset(f'worker_stats:{worker.id}', mapping={
@@ -655,7 +658,6 @@ def metrics():
         'failed_requests': load_balancer.metrics.failed_requests,
         'avg_response_time': load_balancer.metrics.avg_response_time,
         'throughput': load_balancer.metrics.throughput,
-        'error_rate': load_balancer.metrics.error_rate,
         'workers': [
             {
                 'id': w.id,
@@ -711,8 +713,7 @@ def get_workers():
                 'active_connections': w.active_connections,
                 'total_requests': w.total_requests,
                 'total_errors': w.total_errors,
-                'avg_response_time': w.avg_response_time,
-                'error_rate': w.error_rate
+                'avg_response_time': w.avg_response_time
             }
             for w in load_balancer.workers
         ]
@@ -730,6 +731,142 @@ def reset_metrics():
             w.total_response_time = 0.0
     
     return jsonify({'status': 'reset'})
+
+
+@app.route('/scenario', methods=['GET'])
+def get_scenarios():
+    """Get available scenarios."""
+    scenarios = {
+        "equal_weights": {
+            "name": "Equal Weights",
+            "description": "All workers have equal weight (1) - tests fair distribution",
+            "workers": {
+                "worker-1": {"weight": 1, "delay": 0},
+                "worker-2": {"weight": 1, "delay": 0},
+                "worker-3": {"weight": 1, "delay": 0},
+                "worker-4": {"weight": 1, "delay": 0},
+            }
+        },
+        "one_slow_worker": {
+            "name": "One Slow Worker",
+            "description": "Worker-3 has 500ms extra delay - tests adaptive algorithms",
+            "workers": {
+                "worker-1": {"weight": 1, "delay": 0},
+                "worker-2": {"weight": 1, "delay": 0},
+                "worker-3": {"weight": 1, "delay": 0.5},
+                "worker-4": {"weight": 1, "delay": 0},
+            }
+        },
+        "heterogeneous": {
+            "name": "Heterogeneous (Default)",
+            "description": "Different weights based on capacity - realistic cloud scenario",
+            "workers": {
+                "worker-1": {"weight": 1, "delay": 0},
+                "worker-2": {"weight": 2, "delay": 0},
+                "worker-3": {"weight": 1, "delay": 0},
+                "worker-4": {"weight": 3, "delay": 0},
+            }
+        },
+        "two_slow_workers": {
+            "name": "Two Slow Workers",
+            "description": "Worker-1 and Worker-3 have delays - stress test",
+            "workers": {
+                "worker-1": {"weight": 1, "delay": 0},
+                "worker-2": {"weight": 2, "delay": 1.0},
+                "worker-3": {"weight": 1, "delay": 0},
+                "worker-4": {"weight": 3, "delay": 2.0},
+            }
+        },
+    }
+    
+    # Get current scenario from Redis
+    current = None
+    if load_balancer and load_balancer.redis_client:
+        current = load_balancer.redis_client.get('current_scenario') or 'heterogeneous'
+    
+    return jsonify({
+        'scenarios': scenarios,
+        'current': current
+    })
+
+
+@app.route('/scenario', methods=['POST'])
+def set_scenario():
+    """Apply a worker scenario."""
+    if not load_balancer:
+        return jsonify({'error': 'Load balancer not running'}), 503
+    
+    data = request.get_json() or {}
+    scenario_id = data.get('scenario')
+    
+    scenarios = {
+        "equal_weights": {
+            "worker-1": {"weight": 1, "delay": 0},
+            "worker-2": {"weight": 1, "delay": 0},
+            "worker-3": {"weight": 1, "delay": 0},
+            "worker-4": {"weight": 1, "delay": 0},
+        },
+        "one_slow_worker": {
+            "worker-1": {"weight": 1, "delay": 0},
+            "worker-2": {"weight": 1, "delay": 0},
+            "worker-3": {"weight": 1, "delay": 0.5},
+            "worker-4": {"weight": 1, "delay": 0},
+        },
+        "heterogeneous": {
+            "worker-1": {"weight": 1, "delay": 0},
+            "worker-2": {"weight": 2, "delay": 0},
+            "worker-3": {"weight": 1, "delay": 0},
+            "worker-4": {"weight": 3, "delay": 0},
+        },
+        "two_slow_workers": {
+            "worker-1": {"weight": 1, "delay": 0.3},
+            "worker-2": {"weight": 2, "delay": 0},
+            "worker-3": {"weight": 1, "delay": 0.5},
+            "worker-4": {"weight": 3, "delay": 0},
+        },
+    }
+    
+    if scenario_id not in scenarios:
+        return jsonify({'error': f'Unknown scenario: {scenario_id}'}), 400
+    
+    scenario = scenarios[scenario_id]
+    
+    # Apply scenario to each worker
+    for worker in load_balancer.workers:
+        if worker.id in scenario:
+            config = scenario[worker.id]
+            worker.weight = config['weight']
+            
+            # Send delay config to worker via Redis
+            if load_balancer.redis_client:
+                load_balancer.redis_client.set(
+                    f'worker_config:{worker.id}:delay',
+                    str(config['delay'])
+                )
+                load_balancer.redis_client.set(
+                    f'worker_config:{worker.id}:weight',
+                    str(config['weight'])
+                )
+    
+    # Store current scenario
+    if load_balancer.redis_client:
+        load_balancer.redis_client.set('current_scenario', scenario_id)
+    
+    # Reset metrics for fair comparison
+    load_balancer.metrics = LoadBalancerMetrics(algorithm=load_balancer.algorithm)
+    for w in load_balancer.workers:
+        w.total_requests = 0
+        w.total_errors = 0
+        w.total_response_time = 0.0
+        w.active_connections = 0
+    
+    logger.info(f"Applied scenario: {scenario_id}")
+    
+    return jsonify({
+        'status': 'applied',
+        'scenario': scenario_id,
+        'message': f'Scenario {scenario_id} applied and metrics reset'
+    })
 
 
 def run_api():

@@ -81,7 +81,6 @@ def get_load_balancer_metrics(redis_client) -> dict:
                 'failed_requests': int(float(metrics.get('failed_requests', 0))),
                 'avg_response_time': float(metrics.get('avg_response_time', 0)),
                 'throughput': float(metrics.get('throughput', 0)),
-                'error_rate': float(metrics.get('error_rate', 0)),
                 'timestamp': metrics.get('timestamp', '')
             }
     except Exception as e:
@@ -94,7 +93,6 @@ def get_load_balancer_metrics(redis_client) -> dict:
         'failed_requests': 0,
         'avg_response_time': 0,
         'throughput': 0,
-        'error_rate': 0,
         'timestamp': ''
     }
 
@@ -114,7 +112,6 @@ def get_worker_stats(redis_client) -> list:
                     'total_requests': int(float(stats.get('total_requests', 0))),
                     'total_errors': int(float(stats.get('total_errors', 0))),
                     'avg_response_time': float(stats.get('avg_response_time', 0)),
-                    'error_rate': float(stats.get('error_rate', 0)),
                     'weight': int(float(stats.get('weight', 1)))
                 })
     except Exception as e:
@@ -165,8 +162,7 @@ def get_algorithm_comparison(redis_client) -> dict:
                     'total_requests': total,
                     'successful_requests': successful,
                     'failed_requests': failed,
-                    'avg_response_time': response_time / total if total > 0 else 0,
-                    'error_rate': failed / total if total > 0 else 0
+                    'avg_response_time': response_time / total if total > 0 else 0
                 }
     except Exception as e:
         st.error(f"Error fetching algorithm comparison: {e}")
@@ -218,6 +214,47 @@ def render_sidebar(redis_client):
         if redis_client:
             redis_client.set('load_balancer:algorithm_override', selected_algo)
             st.sidebar.success(f"Switching to {algo_names[selected_algo]}")
+    
+    st.sidebar.markdown("---")
+    
+    # Worker Scenario Selection
+    st.sidebar.subheader("🖥️ Worker Scenario")
+    
+    scenarios = {
+        'equal_weights': 'Equal Weights - All workers same capacity',
+        'one_slow_worker': 'One Slow Worker - Worker-3 has 500ms delay',
+        'heterogeneous': 'Heterogeneous (Default) - Different weights',
+        'two_slow_workers': 'Two Slow Workers - Worker-1 & Worker-3 delayed'
+    }
+    
+    current_scenario = redis_client.get('current_scenario') or 'heterogeneous' if redis_client else 'heterogeneous'
+    
+    selected_scenario = st.sidebar.selectbox(
+        "Select Scenario",
+        list(scenarios.keys()),
+        index=list(scenarios.keys()).index(current_scenario) if current_scenario in scenarios else 2,
+        format_func=lambda x: scenarios.get(x, x)
+    )
+    
+    if st.sidebar.button("🎬 Apply Scenario"):
+        try:
+            import requests as req
+            response = req.post('http://load-balancer:8000/scenario', json={'scenario': selected_scenario}, timeout=5)
+            if response.status_code == 200:
+                st.sidebar.success(f"Scenario applied: {scenarios[selected_scenario].split(' - ')[0]}")
+            else:
+                st.sidebar.error("Failed to apply scenario")
+        except Exception as e:
+            st.sidebar.error(f"Error: {e}")
+    
+    # Show current scenario info
+    scenario_info = {
+        'equal_weights': "⚖️ All workers have weight=1, no delays",
+        'one_slow_worker': "🐢 Worker-3 has +500ms delay",
+        'heterogeneous': "📊 Weights: W1=1, W2=2, W3=1, W4=3",
+        'two_slow_workers': "🐢🐢 W1=+300ms, W3=+500ms delay"
+    }
+    st.sidebar.caption(scenario_info.get(current_scenario, ""))
     
     st.sidebar.markdown("---")
     
@@ -279,7 +316,7 @@ def render_metrics_overview(metrics: dict, generator_metrics: dict):
     """Render main metrics overview."""
     st.subheader("📈 Real-time Metrics Overview")
     
-    col1, col2, col3, col4, col5 = st.columns(5)
+    col1, col2, col3, col4 = st.columns(4)
     
     with col1:
         st.metric(
@@ -307,15 +344,6 @@ def render_metrics_overview(metrics: dict, generator_metrics: dict):
             "Throughput",
             f"{metrics['throughput']:.1f} req/s",
             delta=None
-        )
-    
-    with col5:
-        error_rate = metrics['error_rate'] * 100
-        st.metric(
-            "Error Rate",
-            f"{error_rate:.2f}%",
-            delta=f"-{error_rate:.2f}%" if error_rate > 0 else None,
-            delta_color="inverse"
         )
     
     # Generator status
@@ -362,7 +390,6 @@ def render_worker_stats(workers: list):
             st.metric("Active Connections", worker['active_connections'])
             st.metric("Total Requests", f"{worker['total_requests']:,}")
             st.metric("Avg Response Time", f"{worker['avg_response_time']*1000:.1f}ms")
-            st.metric("Error Rate", f"{worker['error_rate']*100:.2f}%")
 
 
 def render_algorithm_comparison(comparison: dict):
@@ -381,8 +408,7 @@ def render_algorithm_comparison(comparison: dict):
             'Total Requests': metrics['total_requests'],
             'Successful': metrics['successful_requests'],
             'Failed': metrics['failed_requests'],
-            'Avg Response Time (ms)': metrics['avg_response_time'] * 1000,
-            'Error Rate (%)': metrics['error_rate'] * 100
+            'Avg Response Time (ms)': metrics['avg_response_time'] * 1000
         })
     
     df = pd.DataFrame(data)
@@ -407,17 +433,14 @@ def render_algorithm_comparison(comparison: dict):
         st.plotly_chart(fig_rt, use_container_width=True)
     
     with col2:
-        # Error rate comparison
-        fig_err = px.bar(
+        # Total requests pie chart
+        fig_pie = px.pie(
             df,
-            x='Algorithm',
-            y='Error Rate (%)',
-            title='Error Rate by Algorithm',
-            color='Algorithm',
-            color_discrete_sequence=px.colors.qualitative.Set3
+            values='Total Requests',
+            names='Algorithm',
+            title='Request Distribution by Algorithm'
         )
-        fig_err.update_layout(showlegend=False)
-        st.plotly_chart(fig_err, use_container_width=True)
+        st.plotly_chart(fig_pie, use_container_width=True)
     
     # Request distribution
     col3, col4 = st.columns(2)
@@ -434,14 +457,18 @@ def render_algorithm_comparison(comparison: dict):
         st.plotly_chart(fig_req, use_container_width=True)
     
     with col4:
-        # Total requests pie chart
-        fig_pie = px.pie(
-            df,
-            values='Total Requests',
-            names='Algorithm',
-            title='Request Distribution by Algorithm'
-        )
-        st.plotly_chart(fig_pie, use_container_width=True)
+        # Throughput comparison
+        if 'Avg Response Time (ms)' in df.columns:
+            fig_throughput = px.bar(
+                df,
+                x='Algorithm',
+                y='Total Requests',
+                title='Total Requests by Algorithm',
+                color='Algorithm',
+                color_discrete_sequence=px.colors.qualitative.Set3
+            )
+            fig_throughput.update_layout(showlegend=False)
+            st.plotly_chart(fig_throughput, use_container_width=True)
 
 
 def render_request_distribution(workers: list):
@@ -565,46 +592,6 @@ def render_weighted_rr_explanation():
     """)
 
 
-def render_iot_pipeline_explanation():
-    """Render explanation of IoT pipeline mapping."""
-    st.subheader("🌐 End-to-End IoT Pipeline Architecture")
-    
-    col1, col2, col3 = st.columns(3)
-    
-    with col1:
-        st.markdown("""
-        ### 📡 Sensing Layer
-        **Component:** IoT Data Generator
-        
-        - Simulates 50 IoT devices
-        - Multiple sensor types
-        - Dynamic traffic patterns
-        - Real-world data formats
-        """)
-    
-    with col2:
-        st.markdown("""
-        ### 🔗 Connectivity Layer  
-        **Component:** Apache Kafka
-        
-        - Message buffering
-        - Decoupled architecture
-        - High throughput
-        - Fault tolerance
-        """)
-    
-    with col3:
-        st.markdown("""
-        ### ⚙️ Processing Layer
-        **Components:** Load Balancer + Workers
-        
-        - Request distribution
-        - Parallel processing
-        - Scalable containers
-        - Resource management
-        """)
-
-
 def main():
     """Main dashboard function."""
     render_header()
@@ -633,11 +620,10 @@ def main():
     st.markdown("---")
     
     # Tabs for different views
-    tab1, tab2, tab3, tab4 = st.tabs([
+    tab1, tab2, tab3 = st.tabs([
         "👥 Worker Status", 
         "📊 Algorithm Comparison", 
-        "📈 Request Trends",
-        "📚 Architecture Info"
+        "📈 Request Trends"
     ])
     
     with tab1:
@@ -649,11 +635,6 @@ def main():
     
     with tab3:
         render_time_series(request_metrics)
-    
-    with tab4:
-        render_iot_pipeline_explanation()
-        st.markdown("---")
-        render_weighted_rr_explanation()
     
     # Auto-refresh
     time.sleep(refresh_rate)

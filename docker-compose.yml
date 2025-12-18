@@ -42,6 +42,23 @@ services:
       timeout: 10s
       retries: 5
 
+  # Kafka UI - Web interface for Kafka management
+  kafka-ui:
+    image: provectuslabs/kafka-ui:latest
+    container_name: kafka-ui
+    ports:
+      - "8080:8080"
+    environment:
+      KAFKA_CLUSTERS_0_NAME: load-balancer-cluster
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:29092
+      KAFKA_CLUSTERS_0_ZOOKEEPER: zookeeper:2181
+      DYNAMIC_CONFIG_ENABLED: "true"
+    networks:
+      - load-balancer-network
+    depends_on:
+      kafka:
+        condition: service_healthy
+
   # Redis for metrics storage
   redis:
     image: redis:7-alpine
