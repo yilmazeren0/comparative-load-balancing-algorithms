@@ -1,7 +1,3 @@
-"""
-Real-time Analytics Dashboard - Streamlit application for visualizing load balancing metrics.
-Provides interactive controls for live demo parameter adjustments.
-"""
 
 import os
 import time
@@ -15,12 +11,10 @@ from datetime import datetime, timedelta
 import redis
 from collections import defaultdict
 
-# Configuration
 REDIS_HOST = os.environ.get('REDIS_HOST', 'localhost')
 REDIS_PORT = int(os.environ.get('REDIS_PORT', 6379))
-REFRESH_RATE = 1  # seconds
+REFRESH_RATE = 1
 
-# Page configuration
 st.set_page_config(
     page_title="Load Balancer Analytics Dashboard",
     page_icon="⚖️",
@@ -59,7 +53,6 @@ st.markdown("""
 
 @st.cache_resource
 def get_redis_connection():
-    """Get Redis connection with caching."""
     try:
         client = redis.Redis(host=REDIS_HOST, port=REDIS_PORT, decode_responses=True)
         client.ping()
@@ -70,7 +63,6 @@ def get_redis_connection():
 
 
 def get_load_balancer_metrics(redis_client) -> dict:
-    """Fetch load balancer metrics from Redis."""
     try:
         metrics = redis_client.hgetall('load_balancer:metrics')
         if metrics:
@@ -98,7 +90,6 @@ def get_load_balancer_metrics(redis_client) -> dict:
 
 
 def get_worker_stats(redis_client) -> list:
-    """Fetch worker statistics from Redis."""
     workers = []
     try:
         for i in range(1, 5):
@@ -121,7 +112,6 @@ def get_worker_stats(redis_client) -> list:
 
 
 def get_generator_metrics(redis_client) -> dict:
-    """Fetch generator metrics from Redis."""
     try:
         metrics = redis_client.hgetall('generator:metrics')
         if metrics:
@@ -145,7 +135,6 @@ def get_generator_metrics(redis_client) -> dict:
 
 
 def get_algorithm_comparison(redis_client) -> dict:
-    """Fetch metrics for all algorithms for comparison."""
     algorithms = ['round_robin', 'weighted_round_robin', 'least_connections', 'least_response_time', 'random']
     comparison = {}
     
@@ -171,7 +160,6 @@ def get_algorithm_comparison(redis_client) -> dict:
 
 
 def get_request_metrics_history(redis_client, limit: int = 100) -> list:
-    """Fetch recent request metrics for time series."""
     try:
         metrics = redis_client.lrange('lb_request_metrics', 0, limit)
         return [json.loads(m) for m in metrics]
@@ -180,17 +168,14 @@ def get_request_metrics_history(redis_client, limit: int = 100) -> list:
 
 
 def render_header():
-    """Render dashboard header."""
     st.title("⚖️ Load Balancer Analytics Dashboard")
     st.markdown("**Comparative Analysis of Load Balancing Algorithms in Cloud Environments**")
     st.markdown("---")
 
 
 def render_sidebar(redis_client):
-    """Render sidebar with controls."""
     st.sidebar.title("🎛️ Control Panel")
     
-    # Algorithm selection
     st.sidebar.subheader("Algorithm Selection")
     algorithms = ['round_robin', 'weighted_round_robin', 'least_connections', 'least_response_time', 'random']
     algo_names = {
@@ -217,7 +202,6 @@ def render_sidebar(redis_client):
     
     st.sidebar.markdown("---")
     
-    # Worker Scenario Selection
     st.sidebar.subheader("🖥️ Worker Scenario")
     
     scenarios = {
@@ -247,7 +231,6 @@ def render_sidebar(redis_client):
         except Exception as e:
             st.sidebar.error(f"Error: {e}")
     
-    # Show current scenario info
     scenario_info = {
         'equal_weights': "⚖️ All workers have weight=1, no delays",
         'one_slow_worker': "🐢 Worker-3 has +500ms delay",
@@ -258,7 +241,6 @@ def render_sidebar(redis_client):
     
     st.sidebar.markdown("---")
     
-    # Traffic control
     st.sidebar.subheader("📊 Traffic Control")
     
     pattern = st.sidebar.selectbox(
@@ -283,7 +265,6 @@ def render_sidebar(redis_client):
     
     st.sidebar.markdown("---")
     
-    # Reset controls
     st.sidebar.subheader("🔧 System Controls")
     
     col1, col2 = st.sidebar.columns(2)
@@ -291,7 +272,6 @@ def render_sidebar(redis_client):
     with col1:
         if st.button("Reset Metrics"):
             if redis_client:
-                # Reset algorithm metrics
                 for algo in algorithms:
                     redis_client.delete(f'algorithm_metrics:{algo}')
                 redis_client.delete('lb_request_metrics')
@@ -305,7 +285,6 @@ def render_sidebar(redis_client):
     
     st.sidebar.markdown("---")
     
-    # Refresh rate
     st.sidebar.subheader("⏱️ Dashboard Settings")
     refresh = st.sidebar.slider("Refresh Rate (sec)", 1, 10, REFRESH_RATE)
     
@@ -313,7 +292,6 @@ def render_sidebar(redis_client):
 
 
 def render_metrics_overview(metrics: dict, generator_metrics: dict):
-    """Render main metrics overview."""
     st.subheader("📈 Real-time Metrics Overview")
     
     col1, col2, col3, col4 = st.columns(4)
@@ -346,7 +324,6 @@ def render_metrics_overview(metrics: dict, generator_metrics: dict):
             delta=None
         )
     
-    # Generator status
     st.markdown("---")
     st.subheader("🌐 Traffic Generator Status")
     
@@ -370,7 +347,6 @@ def render_metrics_overview(metrics: dict, generator_metrics: dict):
 
 
 def render_worker_stats(workers: list):
-    """Render worker statistics."""
     st.subheader("🖥️ Worker Nodes Status")
     
     if not workers:
@@ -393,14 +369,12 @@ def render_worker_stats(workers: list):
 
 
 def render_algorithm_comparison(comparison: dict):
-    """Render algorithm comparison charts."""
     st.subheader("📊 Algorithm Comparison")
     
     if not comparison:
         st.info("Run tests with different algorithms to see comparison data")
         return
     
-    # Prepare data for charts
     data = []
     for algo, metrics in comparison.items():
         data.append({
@@ -420,7 +394,6 @@ def render_algorithm_comparison(comparison: dict):
     col1, col2 = st.columns(2)
     
     with col1:
-        # Response time comparison
         fig_rt = px.bar(
             df,
             x='Algorithm',
@@ -433,7 +406,6 @@ def render_algorithm_comparison(comparison: dict):
         st.plotly_chart(fig_rt, use_container_width=True)
     
     with col2:
-        # Total requests pie chart
         fig_pie = px.pie(
             df,
             values='Total Requests',
@@ -442,7 +414,6 @@ def render_algorithm_comparison(comparison: dict):
         )
         st.plotly_chart(fig_pie, use_container_width=True)
     
-    # Request distribution
     col3, col4 = st.columns(2)
     
     with col3:
@@ -457,7 +428,6 @@ def render_algorithm_comparison(comparison: dict):
         st.plotly_chart(fig_req, use_container_width=True)
     
     with col4:
-        # Throughput comparison
         if 'Avg Response Time (ms)' in df.columns:
             fig_throughput = px.bar(
                 df,
@@ -472,7 +442,6 @@ def render_algorithm_comparison(comparison: dict):
 
 
 def render_request_distribution(workers: list):
-    """Render request distribution across workers."""
     st.subheader("📈 Request Distribution Across Workers")
     
     if not workers:
@@ -481,7 +450,6 @@ def render_request_distribution(workers: list):
     col1, col2 = st.columns(2)
     
     with col1:
-        # Requests per worker
         fig = px.bar(
             x=[w['id'] for w in workers],
             y=[w['total_requests'] for w in workers],
@@ -494,7 +462,6 @@ def render_request_distribution(workers: list):
         st.plotly_chart(fig, use_container_width=True)
     
     with col2:
-        # Active connections gauge
         fig = go.Figure()
         
         for worker in workers:
@@ -516,14 +483,12 @@ def render_request_distribution(workers: list):
 
 
 def render_time_series(request_metrics: list):
-    """Render time series charts of response times."""
     st.subheader("⏱️ Response Time Trends")
     
     if not request_metrics:
         st.info("Waiting for request data...")
         return
     
-    # Convert to DataFrame
     df = pd.DataFrame(request_metrics)
     
     if 'timestamp' in df.columns:
@@ -533,7 +498,6 @@ def render_time_series(request_metrics: list):
     if 'response_time' in df.columns:
         df['response_time_ms'] = df['response_time'] * 1000
         
-        # Moving average
         df['moving_avg'] = df['response_time_ms'].rolling(window=10, min_periods=1).mean()
         
         fig = go.Figure()
@@ -566,7 +530,6 @@ def render_time_series(request_metrics: list):
 
 
 def render_weighted_rr_explanation():
-    """Render explanation of Weighted Round Robin algorithm."""
     st.subheader("🔍 Weighted Round Robin - How It Works")
     
     st.markdown("""
@@ -593,10 +556,8 @@ def render_weighted_rr_explanation():
 
 
 def main():
-    """Main dashboard function."""
     render_header()
     
-    # Get Redis connection
     redis_client = get_redis_connection()
     
     if not redis_client:
@@ -604,22 +565,18 @@ def main():
         st.info("Start the system with: `docker-compose up -d`")
         return
     
-    # Render sidebar and get refresh rate
     refresh_rate = render_sidebar(redis_client)
     
-    # Fetch all metrics
     lb_metrics = get_load_balancer_metrics(redis_client)
     workers = get_worker_stats(redis_client)
     generator_metrics = get_generator_metrics(redis_client)
     comparison = get_algorithm_comparison(redis_client)
     request_metrics = get_request_metrics_history(redis_client)
     
-    # Render main content
     render_metrics_overview(lb_metrics, generator_metrics)
     
     st.markdown("---")
     
-    # Tabs for different views
     tab1, tab2, tab3 = st.tabs([
         "👥 Worker Status", 
         "📊 Algorithm Comparison", 
@@ -636,7 +593,6 @@ def main():
     with tab3:
         render_time_series(request_metrics)
     
-    # Auto-refresh
     time.sleep(refresh_rate)
     st.rerun()
 

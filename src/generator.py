@@ -1,7 +1,3 @@
-"""
-IoT Data Generator - Simulates mock IoT devices sending data streams.
-Supports dynamic traffic patterns: normal, burst, and idle modes.
-"""
 
 import os
 import time
@@ -16,30 +12,26 @@ from kafka import KafkaProducer
 from kafka.errors import KafkaError
 import redis
 
-# Configure logging
 logging.basicConfig(
     level=logging.INFO,
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 )
 logger = logging.getLogger(__name__)
 
-# Configuration from environment
 KAFKA_BOOTSTRAP_SERVERS = os.environ.get('KAFKA_BOOTSTRAP_SERVERS', 'localhost:9092')
 KAFKA_TOPIC = os.environ.get('KAFKA_TOPIC', 'iot-data-stream')
 REDIS_HOST = os.environ.get('REDIS_HOST', 'redis')
 REDIS_PORT = int(os.environ.get('REDIS_PORT', 6379))
-TRAFFIC_PATTERN = os.environ.get('TRAFFIC_PATTERN', 'mixed')  # normal, burst, idle, mixed
+TRAFFIC_PATTERN = os.environ.get('TRAFFIC_PATTERN', 'mixed')
 
-# Traffic pattern configuration
 NORMAL_RATE = int(os.environ.get('NORMAL_RATE', 10))  # requests per second
-BURST_RATE = int(os.environ.get('BURST_RATE', 100))   # requests per second
-IDLE_RATE = int(os.environ.get('IDLE_RATE', 1))       # requests per second
+BURST_RATE = int(os.environ.get('BURST_RATE', 100))
+IDLE_RATE = int(os.environ.get('IDLE_RATE', 1))
 
-NORMAL_DURATION = int(os.environ.get('NORMAL_DURATION', 30))  # seconds
-BURST_DURATION = int(os.environ.get('BURST_DURATION', 10))    # seconds
-IDLE_DURATION = int(os.environ.get('IDLE_DURATION', 5))       # seconds
+NORMAL_DURATION = int(os.environ.get('NORMAL_DURATION', 30))
+BURST_DURATION = int(os.environ.get('BURST_DURATION', 10))
+IDLE_DURATION = int(os.environ.get('IDLE_DURATION', 5))
 
-# Device simulation
 NUM_DEVICES = int(os.environ.get('NUM_DEVICES', 50))
 DEVICE_TYPES = ['temperature_sensor', 'humidity_sensor', 'motion_detector', 
                 'pressure_sensor', 'light_sensor', 'air_quality', 'water_level']
@@ -47,10 +39,6 @@ LOCATIONS = ['building_a', 'building_b', 'warehouse', 'outdoor', 'factory_floor'
 
 
 class IoTDataGenerator:
-    """
-    Generates synthetic IoT data streams with configurable traffic patterns.
-    Implements the Sensing layer of the IoT pipeline.
-    """
     
     def __init__(self):
         self.producer: Optional[KafkaProducer] = None
@@ -62,12 +50,10 @@ class IoTDataGenerator:
         self.errors = 0
         self.devices = self._initialize_devices()
         
-        # Control parameters (can be modified via Redis)
         self.rate_multiplier = 1.0
         self.pattern_override: Optional[str] = None
         
     def _initialize_devices(self) -> list:
-        """Initialize simulated IoT devices."""
         devices = []
         for i in range(NUM_DEVICES):
             device = {
@@ -81,7 +67,6 @@ class IoTDataGenerator:
         return devices
     
     def connect_kafka(self, retries: int = 5, delay: int = 5) -> bool:
-        """Connect to Kafka broker with retry logic."""
         for attempt in range(retries):
             try:
                 self.producer = KafkaProducer(
@@ -103,7 +88,6 @@ class IoTDataGenerator:
         return False
     
     def connect_redis(self) -> bool:
-        """Connect to Redis for control and metrics."""
         try:
             self.redis_client = redis.Redis(
                 host=REDIS_HOST, 
@@ -118,10 +102,8 @@ class IoTDataGenerator:
             return False
     
     def generate_sensor_data(self, device: dict) -> dict:
-        """Generate realistic sensor data based on device type."""
         device_type = device['device_type']
         
-        # Base readings with realistic ranges
         readings = {
             'temperature_sensor': {
                 'temperature_c': round(random.uniform(15, 35), 2),
@@ -159,7 +141,6 @@ class IoTDataGenerator:
         return readings.get(device_type, {'value': random.random()})
     
     def create_message(self) -> dict:
-        """Create a complete IoT data message."""
         device = random.choice(self.devices)
         
         message = {
@@ -177,16 +158,14 @@ class IoTDataGenerator:
         return message
     
     def send_message(self, message: dict) -> bool:
-        """Send message to Kafka topic."""
         if not self.producer:
             return False
         
         try:
-            # Use device_id as key for message partitioning
             key = message['device_info']['device_id']
             
             future = self.producer.send(KAFKA_TOPIC, key=key, value=message)
-            future.get(timeout=10)  # Block until message is sent
+            future.get(timeout=10)
             
             self.messages_sent += 1
             return True
@@ -197,12 +176,10 @@ class IoTDataGenerator:
             return False
     
     def update_pattern(self, pattern: str, rate: int):
-        """Update current traffic pattern."""
         self.current_pattern = pattern
         self.current_rate = int(rate * self.rate_multiplier)
         logger.info(f"Traffic pattern: {pattern.upper()} ({self.current_rate} req/s)")
         
-        # Publish pattern change to Redis
         if self.redis_client:
             try:
                 self.redis_client.set('generator:current_pattern', pattern)
@@ -211,17 +188,14 @@ class IoTDataGenerator:
                 pass
     
     def check_control_commands(self):
-        """Check Redis for control commands (rate changes, pattern overrides)."""
         if not self.redis_client:
             return
         
         try:
-            # Check for rate multiplier
             rate_mult = self.redis_client.get('generator:rate_multiplier')
             if rate_mult:
                 self.rate_multiplier = float(rate_mult)
             
-            # Check for pattern override
             pattern = self.redis_client.get('generator:pattern_override')
             if pattern and pattern in ['normal', 'burst', 'idle', 'mixed', 'none']:
                 if pattern == 'none':
@@ -229,7 +203,6 @@ class IoTDataGenerator:
                 else:
                     self.pattern_override = pattern
             
-            # Check for stop command
             stop = self.redis_client.get('generator:stop')
             if stop and stop.lower() == 'true':
                 self.running = False
@@ -238,7 +211,6 @@ class IoTDataGenerator:
             logger.error(f"Error checking control commands: {e}")
     
     def publish_metrics(self):
-        """Publish generator metrics to Redis."""
         if not self.redis_client:
             return
         
@@ -261,7 +233,6 @@ class IoTDataGenerator:
             logger.error(f"Error publishing metrics: {e}")
     
     def run_normal_phase(self, duration: int):
-        """Run normal traffic pattern."""
         self.update_pattern('normal', NORMAL_RATE)
         interval = 1.0 / self.current_rate if self.current_rate > 0 else 1.0
         
@@ -279,7 +250,6 @@ class IoTDataGenerator:
             time.sleep(max(0.001, interval))
     
     def run_burst_phase(self, duration: int):
-        """Run burst traffic pattern - simulates peak load."""
         self.update_pattern('burst', BURST_RATE)
         interval = 1.0 / self.current_rate if self.current_rate > 0 else 0.01
         
@@ -297,7 +267,6 @@ class IoTDataGenerator:
             time.sleep(max(0.001, interval))
     
     def run_idle_phase(self, duration: int):
-        """Run idle traffic pattern - simulates low activity."""
         self.update_pattern('idle', IDLE_RATE)
         interval = 1.0 / self.current_rate if self.current_rate > 0 else 1.0
         
@@ -315,28 +284,22 @@ class IoTDataGenerator:
             time.sleep(max(0.001, interval))
     
     def run_mixed_pattern(self):
-        """Run mixed traffic pattern cycling through all phases."""
         while self.running:
-            # Normal phase
             self.run_normal_phase(NORMAL_DURATION)
             if not self.running:
                 break
             
-            # Burst phase
             self.run_burst_phase(BURST_DURATION)
             if not self.running:
                 break
             
-            # Normal phase again
             self.run_normal_phase(NORMAL_DURATION // 2)
             if not self.running:
                 break
             
-            # Idle phase
             self.run_idle_phase(IDLE_DURATION)
     
     def run_single_pattern(self, pattern: str):
-        """Run a single traffic pattern continuously."""
         while self.running:
             if pattern == 'normal':
                 self.run_normal_phase(NORMAL_DURATION)
@@ -346,7 +309,6 @@ class IoTDataGenerator:
                 self.run_idle_phase(IDLE_DURATION)
     
     def start(self):
-        """Start the generator."""
         if not self.connect_kafka():
             logger.error("Cannot start without Kafka connection")
             return
@@ -369,7 +331,6 @@ class IoTDataGenerator:
             self.stop()
     
     def stop(self):
-        """Stop the generator and cleanup."""
         self.running = False
         
         if self.producer:
@@ -381,7 +342,6 @@ class IoTDataGenerator:
 
 
 def main():
-    """Main entry point."""
     generator = IoTDataGenerator()
     generator.start()
 
